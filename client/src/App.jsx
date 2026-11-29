@@ -3,7 +3,9 @@ import { BrowserRouter, Routes, Route } from "react-router-dom";
 
 import { AuthProvider } from "./context/AuthContext";
 import MainLayout from "./layouts/MainLayout";
+
 import ProtectedRoute from "./components/ProtectedRoute";
+import GuestRoute from "./components/GuestRoute";
 
 import Home from "./pages/Home";
 import Explore from "./pages/Explore";
@@ -21,9 +23,11 @@ function App() {
       <BrowserRouter>
         <Routes>
 
-          {/* Public authentication pages */}
-          <Route path="/register" element={<Register />} />
-          <Route path="/login" element={<Login />} />
+          {/* Guest-only pages */}
+          <Route element={<GuestRoute />}>
+            <Route path="/register" element={<Register />} />
+            <Route path="/login" element={<Login />} />
+          </Route>
 
           {/* Public website pages */}
           <Route element={<MainLayout />}>
