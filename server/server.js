@@ -9,6 +9,7 @@ const path = require("path");
 // Import routes
 const authRoutes = require("./routes/authRoutes");
 const profileRoutes = require("./routes/profileRoutes");
+const activityRoutes = require("./routes/activityRoutes");
 
 // Load environment variables
 dotenv.config();
@@ -61,6 +62,9 @@ app.use("/api/auth", authRoutes);
 
 // Profile routes
 app.use("/api/profile", profileRoutes);
+
+// Activity routes
+app.use("/api/activities", activityRoutes);
 
 // Start server after MongoDB connects
 const startServer = async () => {
