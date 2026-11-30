@@ -108,7 +108,6 @@ router.post("/login", async (req, res) => {
   try {
     const { email, password } = req.body;
 
-    // 1. Validate required fields
     if (
       typeof email !== "string" ||
       typeof password !== "string" ||
@@ -123,7 +122,6 @@ router.post("/login", async (req, res) => {
 
     const cleanEmail = email.trim().toLowerCase();
 
-    // 2. Find user and explicitly retrieve password hash
     const user = await User.findOne({ email: cleanEmail }).select("+password");
 
     if (!user) {
@@ -133,7 +131,6 @@ router.post("/login", async (req, res) => {
       });
     }
 
-    // 3. Compare entered password with stored hash
     const isPasswordCorrect = await bcrypt.compare(
       password,
       user.password
@@ -146,14 +143,12 @@ router.post("/login", async (req, res) => {
       });
     }
 
-    // 4. Generate JWT token
     const token = jwt.sign(
       { userId: user._id.toString() },
       process.env.JWT_SECRET,
       { expiresIn: "7d" }
     );
 
-    // 5. Return token and safe user information
     return res.status(200).json({
       success: true,
       message: "Login successful!",
@@ -209,6 +204,139 @@ router.get("/me", protect, async (req, res) => {
     return res.status(500).json({
       success: false,
       message: "Something went wrong while retrieving your profile.",
+    });
+  }
+});
+
+// PUT: Update currently logged-in user's Social Passport
+router.put("/me", protect, async (req, res) => {
+  try {
+    const { name, bio, city, interests } = req.body;
+
+    // Only allow the four profile fields to be updated
+    const allowedFields = ["name", "bio", "city", "interests"];
+
+    const receivedFields = Object.keys(req.body);
+
+    if (
+      receivedFields.length === 0 ||
+      receivedFields.some((field) => !allowedFields.includes(field))
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Please provide valid Social Passport fields.",
+      });
+    }
+
+    const updates = {};
+
+    // Validate and update name
+    if (name !== undefined) {
+      if (typeof name !== "string") {
+        return res.status(400).json({
+          success: false,
+          message: "Name must be text.",
+        });
+      }
+
+      const cleanName = name.trim();
+
+      if (cleanName.length < 2 || cleanName.length > 60) {
+        return res.status(400).json({
+          success: false,
+          message: "Name must be between 2 and 60 characters.",
+        });
+      }
+
+      updates.name = cleanName;
+    }
+
+    // Validate and update bio
+    if (bio !== undefined) {
+      if (typeof bio !== "string" || bio.length > 250) {
+        return res.status(400).json({
+          success: false,
+          message: "Bio must be text and cannot exceed 250 characters.",
+        });
+      }
+
+      updates.bio = bio.trim();
+    }
+
+    // Validate and update city
+    if (city !== undefined) {
+      if (typeof city !== "string" || city.trim().length > 60) {
+        return res.status(400).json({
+          success: false,
+          message: "City must be text and cannot exceed 60 characters.",
+        });
+      }
+
+      updates.city = city.trim();
+    }
+
+    // Validate and update interests
+    if (interests !== undefined) {
+      if (
+        !Array.isArray(interests) ||
+        interests.length > 20 ||
+        !interests.every(
+          (interest) =>
+            typeof interest === "string" &&
+            interest.trim().length >= 1 &&
+            interest.trim().length <= 30
+        )
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Interests must be an array of up to 20 text items, each between 1 and 30 characters.",
+        });
+      }
+
+      // Remove duplicate interests
+      updates.interests = [
+        ...new Set(
+          interests.map((interest) => interest.trim())
+        ),
+      ];
+    }
+
+    const updatedUser = await User.findByIdAndUpdate(
+      req.userId,
+      { $set: updates },
+      {
+        new: true,
+        runValidators: true,
+      }
+    ).select("-password");
+
+    if (!updatedUser) {
+      return res.status(404).json({
+        success: false,
+        message: "User not found.",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Social Passport updated successfully!",
+      user: {
+        id: updatedUser._id,
+        name: updatedUser.name,
+        username: updatedUser.username,
+        bio: updatedUser.bio,
+        profileImage: updatedUser.profileImage,
+        interests: updatedUser.interests,
+        city: updatedUser.city,
+        createdAt: updatedUser.createdAt,
+      },
+    });
+  } catch (error) {
+    console.error("Profile update error:", error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: "Something went wrong while updating your Social Passport.",
     });
   }
 });
