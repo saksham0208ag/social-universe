@@ -2,7 +2,10 @@
 const Activity = require("../models/Activity");
 const ActivityParticipant = require("../models/ActivityParticipant");
 
+// =====================================================
 // CREATE ACTIVITY
+// =====================================================
+
 const createActivity = async (req, res) => {
   let createdActivity = null;
 
@@ -157,7 +160,11 @@ const createActivity = async (req, res) => {
   }
 };
 
+
+// =====================================================
 // GET PUBLIC ACTIVITIES
+// =====================================================
+
 const getPublicActivities = async (req, res) => {
   try {
     const activities = await Activity.find({
@@ -187,7 +194,10 @@ const getPublicActivities = async (req, res) => {
 };
 
 
-// GET ACTIVITIES CREATED BY THE LOGGED-IN USER
+// =====================================================
+// GET ACTIVITIES CREATED BY LOGGED-IN USER
+// =====================================================
+
 const getMyActivities = async (req, res) => {
   try {
     const activities = await Activity.find({
@@ -213,13 +223,15 @@ const getMyActivities = async (req, res) => {
 };
 
 
+// =====================================================
 // JOIN AN ACTIVITY
+// =====================================================
+
 const joinActivity = async (req, res) => {
   try {
     const { id } = req.params;
     const userId = req.userId;
 
-    // Find the activity
     const activity = await Activity.findById(id);
 
     if (!activity) {
@@ -237,11 +249,12 @@ const joinActivity = async (req, res) => {
       });
     }
 
-    // Only public activities can be joined through this API
+    // Private activities require invitations
     if (activity.visibility !== "public") {
       return res.status(403).json({
         success: false,
-        message: "This is a private activity. An invitation is required.",
+        message:
+          "This is a private activity. An invitation is required.",
       });
     }
 
@@ -252,19 +265,23 @@ const joinActivity = async (req, res) => {
     ) {
       return res.status(400).json({
         success: false,
-        message: "This activity is no longer accepting participants.",
+        message:
+          "This activity is no longer accepting participants.",
       });
     }
 
-    // Check whether the user already has a participant record
-    const existingParticipant = await ActivityParticipant.findOne({
-      activity: id,
-      user: userId,
-    });
+    // Check existing participation
+    const existingParticipant =
+      await ActivityParticipant.findOne({
+        activity: id,
+        user: userId,
+      });
 
     if (
       existingParticipant &&
-      ["approved", "requested"].includes(existingParticipant.status)
+      ["approved", "requested"].includes(
+        existingParticipant.status
+      )
     ) {
       return res.status(409).json({
         success: false,
@@ -275,16 +292,19 @@ const joinActivity = async (req, res) => {
       });
     }
 
-    // Count the host and all approved participants
-    const approvedCount = await ActivityParticipant.countDocuments({
-      activity: id,
-      status: "approved",
-    });
+    // Count host and approved participants
+    const approvedCount =
+      await ActivityParticipant.countDocuments({
+        activity: id,
+        status: "approved",
+      });
 
-    // Check capacity, including the host
+    // Open Join stops when full.
+    // Approval-based activities can still accept pending requests.
     if (
       activity.capacity !== null &&
-      approvedCount >= activity.capacity
+      approvedCount >= activity.capacity &&
+      activity.joinMode === "open"
     ) {
       return res.status(400).json({
         success: false,
@@ -292,14 +312,14 @@ const joinActivity = async (req, res) => {
       });
     }
 
-    // Decide whether direct joining or host approval is required
     const participantStatus =
-      activity.joinMode === "open" ? "approved" : "requested";
+      activity.joinMode === "open"
+        ? "approved"
+        : "requested";
 
     const now = new Date();
 
     if (existingParticipant) {
-      // Reuse an old rejected/left record
       existingParticipant.status = participantStatus;
       existingParticipant.requestedAt = now;
       existingParticipant.respondedAt =
@@ -341,9 +361,167 @@ const joinActivity = async (req, res) => {
   }
 };
 
+
+// =====================================================
+// HOST APPROVES A JOIN REQUEST
+// =====================================================
+
+const approveJoinRequest = async (req, res) => {
+  try {
+    const { id, userId } = req.params;
+
+    const activity = await Activity.findById(id);
+
+    if (!activity) {
+      return res.status(404).json({
+        success: false,
+        message: "Activity not found.",
+      });
+    }
+
+    // Only the host can approve requests
+    if (activity.host.toString() !== req.userId) {
+      return res.status(403).json({
+        success: false,
+        message: "Only the activity host can approve requests.",
+      });
+    }
+
+    if (
+      activity.status !== "upcoming" ||
+      activity.scheduledAt <= new Date()
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "This activity is no longer accepting approvals.",
+      });
+    }
+
+    const participant = await ActivityParticipant.findOne({
+      activity: id,
+      user: userId,
+      role: "participant",
+      status: "requested",
+    });
+
+    if (!participant) {
+      return res.status(404).json({
+        success: false,
+        message: "Pending join request not found.",
+      });
+    }
+
+    // Check available capacity before approving
+    const approvedCount =
+      await ActivityParticipant.countDocuments({
+        activity: id,
+        status: "approved",
+      });
+
+    if (
+      activity.capacity !== null &&
+      approvedCount >= activity.capacity
+    ) {
+      return res.status(400).json({
+        success: false,
+        message:
+          "Activity is full. The request will remain pending until a seat becomes available.",
+      });
+    }
+
+    const now = new Date();
+
+    participant.status = "approved";
+    participant.respondedAt = now;
+    participant.joinedAt = now;
+
+    await participant.save();
+
+    return res.status(200).json({
+      success: true,
+      message: "Join request approved successfully!",
+      participantStatus: "approved",
+    });
+  } catch (error) {
+    console.error("Approve request error:", error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to approve join request.",
+    });
+  }
+};
+
+
+// =====================================================
+// HOST REJECTS A JOIN REQUEST
+// =====================================================
+
+const rejectJoinRequest = async (req, res) => {
+  try {
+    const { id, userId } = req.params;
+
+    const activity = await Activity.findById(id);
+
+    if (!activity) {
+      return res.status(404).json({
+        success: false,
+        message: "Activity not found.",
+      });
+    }
+
+    // Only the host can reject requests
+    if (activity.host.toString() !== req.userId) {
+      return res.status(403).json({
+        success: false,
+        message: "Only the activity host can reject requests.",
+      });
+    }
+
+    const participant = await ActivityParticipant.findOne({
+      activity: id,
+      user: userId,
+      role: "participant",
+      status: "requested",
+    });
+
+    if (!participant) {
+      return res.status(404).json({
+        success: false,
+        message: "Pending join request not found.",
+      });
+    }
+
+    participant.status = "rejected";
+    participant.respondedAt = new Date();
+
+    await participant.save();
+
+    return res.status(200).json({
+      success: true,
+      message: "Join request rejected successfully!",
+      participantStatus: "rejected",
+    });
+  } catch (error) {
+    console.error("Reject request error:", error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to reject join request.",
+    });
+  }
+};
+
+
+// =====================================================
+// EXPORT CONTROLLER FUNCTIONS
+// =====================================================
+
 module.exports = {
   createActivity,
   getPublicActivities,
   getMyActivities,
   joinActivity,
+  approveJoinRequest,
+  rejectJoinRequest,
 };
