@@ -1,6 +1,7 @@
 
 const Activity = require("../models/Activity");
 const ActivityParticipant = require("../models/ActivityParticipant");
+const ActivityInvite = require("../models/ActivityInvite");
 
 // =====================================================
 // CREATE ACTIVITY
@@ -162,6 +163,262 @@ const createActivity = async (req, res) => {
 
 
 // =====================================================
+// UPDATE ACTIVITY — HOST ONLY
+// =====================================================
+
+const updateActivity = async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    const activity = await Activity.findById(id);
+
+    if (!activity) {
+      return res.status(404).json({
+        success: false,
+        message: "Activity not found.",
+      });
+    }
+
+    if (activity.host.toString() !== req.userId) {
+      return res.status(403).json({
+        success: false,
+        message: "Only the activity host can edit this activity.",
+      });
+    }
+
+    if (
+      activity.status !== "upcoming" ||
+      activity.scheduledAt <= new Date()
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Only upcoming activities can be edited.",
+      });
+    }
+
+    const {
+      title,
+      description,
+      category,
+      visibility,
+      joinMode,
+      capacity,
+      costType,
+      costAmount,
+      currency,
+      scheduledAt,
+      durationMinutes,
+      location,
+    } = req.body;
+
+    if (title !== undefined) {
+      if (
+        typeof title !== "string" ||
+        title.trim().length < 3 ||
+        title.trim().length > 100
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Title must contain 3 to 100 characters.",
+        });
+      }
+
+      activity.title = title.trim();
+    }
+
+    if (description !== undefined) {
+      if (
+        typeof description !== "string" ||
+        description.length > 1000
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Description cannot exceed 1000 characters.",
+        });
+      }
+
+      activity.description = description.trim();
+    }
+
+    if (category !== undefined) {
+      activity.category = category;
+    }
+
+    if (visibility !== undefined) {
+      activity.visibility = visibility;
+    }
+
+    if (joinMode !== undefined) {
+      activity.joinMode = joinMode;
+    }
+
+    if (activity.visibility === "private") {
+      activity.joinMode = "invite-only";
+    }
+
+    if (
+      activity.visibility === "public" &&
+      activity.joinMode === "invite-only"
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Public activities must use open or approval joining.",
+      });
+    }
+
+    if (capacity !== undefined) {
+      let newCapacity = null;
+
+      if (capacity !== null && capacity !== "") {
+        newCapacity = Number(capacity);
+
+        if (
+          !Number.isInteger(newCapacity) ||
+          newCapacity < 1
+        ) {
+          return res.status(400).json({
+            success: false,
+            message: "Capacity must be a positive whole number.",
+          });
+        }
+      }
+
+      const approvedCount =
+        await ActivityParticipant.countDocuments({
+          activity: id,
+          status: "approved",
+        });
+
+      if (
+        newCapacity !== null &&
+        newCapacity < approvedCount
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: `Capacity cannot be lower than the ${approvedCount} confirmed participants.`,
+        });
+      }
+
+      activity.capacity = newCapacity;
+    }
+
+    if (costType !== undefined) {
+      activity.costType = costType;
+    }
+
+    if (costAmount !== undefined) {
+      activity.costAmount = Number(costAmount);
+    }
+
+    if (activity.costType === "free") {
+      activity.costAmount = 0;
+    } else if (
+      activity.costType === "paid" &&
+      (!Number.isFinite(activity.costAmount) ||
+        activity.costAmount <= 0)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Paid activities must have a cost greater than zero.",
+      });
+    }
+
+    if (currency !== undefined) {
+      activity.currency = currency;
+    }
+
+    if (scheduledAt !== undefined) {
+      const newDate = new Date(scheduledAt);
+
+      if (
+        Number.isNaN(newDate.getTime()) ||
+        newDate <= new Date()
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Activity date must be in the future.",
+        });
+      }
+
+      activity.scheduledAt = newDate;
+    }
+
+    if (durationMinutes !== undefined) {
+      const duration = Number(durationMinutes);
+
+      if (
+        !Number.isInteger(duration) ||
+        duration < 15 ||
+        duration > 1440
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Duration must be between 15 and 1440 minutes.",
+        });
+      }
+
+      activity.durationMinutes = duration;
+    }
+
+    if (location !== undefined) {
+      if (
+        !location ||
+        typeof location !== "object" ||
+        Array.isArray(location)
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Please provide valid location details.",
+        });
+      }
+
+      if (location.city !== undefined) {
+        if (
+          typeof location.city !== "string" ||
+          !location.city.trim() ||
+          location.city.trim().length > 100
+        ) {
+          return res.status(400).json({
+            success: false,
+            message: "Please provide a valid city.",
+          });
+        }
+
+        activity.location.city = location.city.trim();
+      }
+
+      if (location.area !== undefined) {
+        activity.location.area = location.area.trim();
+      }
+
+      if (location.meetingPoint !== undefined) {
+        activity.location.meetingPoint = location.meetingPoint.trim();
+      }
+
+      if (location.routeDetails !== undefined) {
+        activity.location.routeDetails = location.routeDetails.trim();
+      }
+    }
+
+    await activity.save();
+
+    return res.status(200).json({
+      success: true,
+      message: "Activity updated successfully!",
+      activity,
+    });
+  } catch (error) {
+    console.error("Update activity error:", error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to update activity.",
+    });
+  }
+};
+
+
+// =====================================================
 // GET PUBLIC ACTIVITIES
 // =====================================================
 
@@ -241,7 +498,6 @@ const joinActivity = async (req, res) => {
       });
     }
 
-    // Host cannot join their own activity
     if (activity.host.toString() === userId) {
       return res.status(400).json({
         success: false,
@@ -249,7 +505,6 @@ const joinActivity = async (req, res) => {
       });
     }
 
-    // Private activities require invitations
     if (activity.visibility !== "public") {
       return res.status(403).json({
         success: false,
@@ -258,7 +513,6 @@ const joinActivity = async (req, res) => {
       });
     }
 
-    // Check activity status and schedule
     if (
       activity.status !== "upcoming" ||
       activity.scheduledAt <= new Date()
@@ -270,7 +524,6 @@ const joinActivity = async (req, res) => {
       });
     }
 
-    // Check existing participation
     const existingParticipant =
       await ActivityParticipant.findOne({
         activity: id,
@@ -292,15 +545,12 @@ const joinActivity = async (req, res) => {
       });
     }
 
-    // Count host and approved participants
     const approvedCount =
       await ActivityParticipant.countDocuments({
         activity: id,
         status: "approved",
       });
 
-    // Open Join stops when full.
-    // Approval-based activities can still accept pending requests.
     if (
       activity.capacity !== null &&
       approvedCount >= activity.capacity &&
@@ -379,7 +629,6 @@ const approveJoinRequest = async (req, res) => {
       });
     }
 
-    // Only the host can approve requests
     if (activity.host.toString() !== req.userId) {
       return res.status(403).json({
         success: false,
@@ -411,7 +660,6 @@ const approveJoinRequest = async (req, res) => {
       });
     }
 
-    // Check available capacity before approving
     const approvedCount =
       await ActivityParticipant.countDocuments({
         activity: id,
@@ -470,7 +718,6 @@ const rejectJoinRequest = async (req, res) => {
       });
     }
 
-    // Only the host can reject requests
     if (activity.host.toString() !== req.userId) {
       return res.status(403).json({
         success: false,
@@ -552,14 +799,12 @@ const getActivityDetails = async (req, res) => {
     const isPendingInvitee =
       participant === null &&
       userId &&
-      await require("../models/ActivityInvite").exists({
+      await ActivityInvite.exists({
         activity: id,
         invitedUser: userId,
         status: "pending",
       });
 
-    // Private activities are visible only to the host,
-    // approved participants and users with pending invitations.
     if (
       activity.visibility === "private" &&
       !isHost &&
@@ -572,7 +817,6 @@ const getActivityDetails = async (req, res) => {
       });
     }
 
-    // Never reveal the exact meeting point to unauthorised users.
     if (!isHost && !isApprovedParticipant) {
       delete activity.location.meetingPoint;
       delete activity.location.routeDetails;
@@ -601,6 +845,154 @@ const getActivityDetails = async (req, res) => {
 };
 
 
+// ==========================================
+// CANCEL ACTIVITY
+// ==========================================
+
+const cancelActivity = async (req, res) => {
+  try {
+    const activity = await Activity.findById(req.params.id);
+
+    if (!activity) {
+      return res.status(404).json({
+        success: false,
+        message: "Activity not found.",
+      });
+    }
+
+    if (activity.host.toString() !== req.userId) {
+      return res.status(403).json({
+        success: false,
+        message: "Only the activity host can cancel this activity.",
+      });
+    }
+
+    if (activity.status !== "upcoming") {
+      return res.status(400).json({
+        success: false,
+        message: "Only upcoming activities can be cancelled.",
+      });
+    }
+
+    activity.status = "cancelled";
+    await activity.save();
+
+    await ActivityParticipant.updateMany(
+      {
+        activity: activity._id,
+        status: { $in: ["approved", "requested"] },
+      },
+      {
+        $set: {
+          status: "cancelled",
+          respondedAt: new Date(),
+        },
+      }
+    );
+
+    await ActivityInvite.updateMany(
+      {
+        activity: activity._id,
+        status: "pending",
+      },
+      {
+        $set: {
+          status: "cancelled",
+          respondedAt: new Date(),
+        },
+      }
+    );
+
+    return res.status(200).json({
+      success: true,
+      message: "Activity cancelled successfully.",
+      activity: {
+        _id: activity._id,
+        title: activity.title,
+        status: activity.status,
+      },
+    });
+  } catch (error) {
+    console.error("Cancel activity error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to cancel activity.",
+    });
+  }
+};
+
+
+// =====================================================
+// COMPLETE ACTIVITY
+// =====================================================
+
+const completeActivity = async (req, res) => {
+  try {
+    const activity = await Activity.findById(req.params.id);
+
+    if (!activity) {
+      return res.status(404).json({
+        success: false,
+        message: "Activity not found.",
+      });
+    }
+
+    // Only the host can complete the activity
+    if (activity.host.toString() !== req.userId) {
+      return res.status(403).json({
+        success: false,
+        message: "Only the activity host can complete this activity.",
+      });
+    }
+
+    // Only upcoming activities can be completed
+    if (activity.status !== "upcoming") {
+      return res.status(400).json({
+        success: false,
+        message: "Only upcoming activities can be completed.",
+      });
+    }
+
+    // Calculate scheduled end time
+    const scheduledEndTime = new Date(
+      activity.scheduledAt.getTime() +
+      activity.durationMinutes * 60 * 1000
+    );
+
+    // Prevent premature completion
+    if (new Date() < scheduledEndTime) {
+      return res.status(400).json({
+        success: false,
+        message: "This activity cannot be completed before its scheduled end time.",
+        scheduledEndTime,
+      });
+    }
+
+    activity.status = "completed";
+    await activity.save();
+
+    return res.status(200).json({
+      success: true,
+      message: "Activity marked as completed successfully.",
+      activity: {
+        _id: activity._id,
+        title: activity.title,
+        status: activity.status,
+        scheduledEndTime,
+      },
+    });
+  } catch (error) {
+    console.error("Complete activity error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to complete activity.",
+    });
+  }
+};
+
+
 // =====================================================
 // EXPORT CONTROLLER FUNCTIONS
 // =====================================================
@@ -610,6 +1002,9 @@ module.exports = {
   getPublicActivities,
   getMyActivities,
   getActivityDetails,
+  updateActivity,
+  cancelActivity,
+  completeActivity,
   joinActivity,
   approveJoinRequest,
   rejectJoinRequest,
