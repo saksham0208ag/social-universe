@@ -514,6 +514,94 @@ const rejectJoinRequest = async (req, res) => {
 
 
 // =====================================================
+// GET ACTIVITY DETAILS — ROLE-BASED PRIVACY
+// =====================================================
+
+const getActivityDetails = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const userId = req.userId || null;
+
+    const activity = await Activity.findById(id)
+      .populate("host", "name username profileImage")
+      .lean();
+
+    if (!activity) {
+      return res.status(404).json({
+        success: false,
+        message: "Activity not found.",
+      });
+    }
+
+    const isHost =
+      userId &&
+      activity.host._id.toString() === userId;
+
+    let participant = null;
+
+    if (userId && !isHost) {
+      participant = await ActivityParticipant.findOne({
+        activity: id,
+        user: userId,
+      }).lean();
+    }
+
+    const isApprovedParticipant =
+      participant?.status === "approved";
+
+    const isPendingInvitee =
+      participant === null &&
+      userId &&
+      await require("../models/ActivityInvite").exists({
+        activity: id,
+        invitedUser: userId,
+        status: "pending",
+      });
+
+    // Private activities are visible only to the host,
+    // approved participants and users with pending invitations.
+    if (
+      activity.visibility === "private" &&
+      !isHost &&
+      !isApprovedParticipant &&
+      !isPendingInvitee
+    ) {
+      return res.status(403).json({
+        success: false,
+        message: "You do not have permission to view this private activity.",
+      });
+    }
+
+    // Never reveal the exact meeting point to unauthorised users.
+    if (!isHost && !isApprovedParticipant) {
+      delete activity.location.meetingPoint;
+      delete activity.location.routeDetails;
+    }
+
+    return res.status(200).json({
+      success: true,
+      activity,
+      access: {
+        isHost: Boolean(isHost),
+        isApprovedParticipant: Boolean(isApprovedParticipant),
+        isPendingInvitee: Boolean(isPendingInvitee),
+        canViewMeetingPoint: Boolean(
+          isHost || isApprovedParticipant
+        ),
+      },
+    });
+  } catch (error) {
+    console.error("Get activity details error:", error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to retrieve activity details.",
+    });
+  }
+};
+
+
+// =====================================================
 // EXPORT CONTROLLER FUNCTIONS
 // =====================================================
 
@@ -521,6 +609,7 @@ module.exports = {
   createActivity,
   getPublicActivities,
   getMyActivities,
+  getActivityDetails,
   joinActivity,
   approveJoinRequest,
   rejectJoinRequest,
